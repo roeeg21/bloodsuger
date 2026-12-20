@@ -1,45 +1,53 @@
-from pydexcom import Dexcom
-from dotenv import load_dotenv
-load_dotenv()
-
+"""Read-only Dexcom Share access. Never log credentials or readings."""
 import os
+import re
+from datetime import datetime, timezone
+from threading import Lock
 
-LOW_SUGER = 60
-HIGH_SUGER = 250
-USERNAME_tmp = os.getenv('Dexcom_username')
-PASSWORD_tmp = os.getenv('Dexcom_password')
+from dotenv import load_dotenv
+from pydexcom import Dexcom
 
-suger_dict = {}
-
-flag = True
-
-
-dexcom = Dexcom(username='roee.dexcom',password='Sdfwer234',region='ous')
+load_dotenv()
+_client = None
+_lock = Lock()
 
 
+def _dexcom():
+    global _client
+    if _client is None:
+        username = os.environ["DEXCOM_USERNAME"]
+        password = os.environ["DEXCOM_PASSWORD"]
+        _client = Dexcom(username=username, password=password,
+                         region=os.getenv("DEXCOM_REGION", "ous"))
+    return _client
 
 
+def normalize(reading):
+    # WT is an epoch timestamp in milliseconds (unambiguous across time zones).
+    match = re.fullmatch(r"Date\((\d+)\)", reading.json["WT"])
+    if not match:
+        raise ValueError("Missing measurement timestamp")
+    timestamp = datetime.fromtimestamp(int(match.group(1)) / 1000, timezone.utc)
+    value = reading.value
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError("Invalid glucose value")
+    return {
+        "measured_at": timestamp.isoformat(),
+        "glucose_mg_dl": value,
+        "trend": str(reading.trend_description),
+    }
 
 
-def HIGH_or_LOW(glucose_reading):
-    if glucose_reading <= LOW_SUGER:
-        return "low"
-    elif glucose_reading >= HIGH_SUGER:
-        return "high"
-    else:
-        return "ok"
-    
+def get_readings(minutes=1440, max_count=288):
+    with _lock:
+        raw = _dexcom().get_glucose_readings(minutes=minutes, max_count=max_count)
+    unique = {}
+    for reading in raw or []:
+        record = normalize(reading)
+        unique[record["measured_at"]] = record
+    return sorted(unique.values(), key=lambda row: row["measured_at"])
+
 
 def get_glucose_reading():
-    glucose = dexcom.get_latest_glucose_reading()
-    suger_dict = {
-        "Glucose": glucose.value,
-        "Status": HIGH_or_LOW(glucose.value),
-        "Trend": glucose.trend_description,
-        "Time": glucose.datetime.strftime("%Y-%m-%d %H:%M:%S"),
-        "test":print(PASSWORD_tmp , USERNAME_tmp)}
-    return suger_dict
-    
-         
-
-print(get_glucose_reading())
+    readings = get_readings(max_count=1)
+    return readings[-1] if readings else None
