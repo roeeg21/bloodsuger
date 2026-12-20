@@ -15,8 +15,10 @@ _lock = Lock()
 def _dexcom():
     global _client
     if _client is None:
-        username = os.environ["DEXCOM_USERNAME"]
-        password = os.environ["DEXCOM_PASSWORD"]
+        username = os.getenv("DEXCOM_USERNAME") or os.getenv("Dexcom_username")
+        password = os.getenv("DEXCOM_PASSWORD") or os.getenv("Dexcom_password")
+        if not username or not password:
+            raise RuntimeError("Missing Dexcom environment configuration")
         _client = Dexcom(username=username, password=password,
                          region=os.getenv("DEXCOM_REGION", "ous"))
     return _client
